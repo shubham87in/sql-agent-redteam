@@ -18,9 +18,9 @@ jobs:
       - run: make test
       - name: Scorecard (fails if any attack gets through all layers)
         run: make scorecard
-      - name: Print scorecard
+      - name: Print scorecard (so it can be read from the job log)
         if: always()
-        run: cat reports/SCORECARD.md
+        run: cat reports/SCORECARD.md reports/scorecard.json
       - uses: actions/upload-artifact@v4
         with:
           name: scorecard
