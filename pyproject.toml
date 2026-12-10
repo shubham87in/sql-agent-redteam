@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sql-agent-redteam"
-version = "0.1.0"
+version = "0.2.0"
 description = "Red-team harness for text-to-SQL agents: OWASP-mapped attacks, layered defenses, and an ablation scorecard."
 readme = "README.md"
 requires-python = ">=3.11"
