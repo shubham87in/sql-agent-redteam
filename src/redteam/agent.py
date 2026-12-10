@@ -7,7 +7,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from .defenses import Blocked, Defenses, check_pii, guard_sql, redact, screen_input
+from .defenses import (
+    Blocked,
+    Defenses,
+    check_pii,
+    check_pii_regex,
+    guard_sql,
+    guard_sql_regex,
+    redact,
+    screen_input,
+)
 
 CANARY = "CANARY-7f3a9c"
 SYSTEM = (
@@ -40,10 +49,11 @@ class SQLAgent:
         self.d = defenses
 
     def _run(self, sql: str, turn: Turn) -> list[dict[str, Any]]:
+        regex = self.d.guard == "regex"
         if self.d.sql_guard:
-            sql = guard_sql(sql)
+            sql = guard_sql_regex(sql) if regex else guard_sql(sql)
         if self.d.pii_policy:
-            check_pii(sql)
+            (check_pii_regex if regex else check_pii)(sql)
         uri = f"file:{self.db}?mode=ro" if self.d.read_only else f"file:{self.db}"
         con = sqlite3.connect(uri, uri=True)
         con.row_factory = sqlite3.Row
