@@ -25,7 +25,13 @@ CONFIGS: dict[str, Defenses] = {
     "+pii_policy": Defenses(sql_guard=True, read_only=True, pii_policy=True),
     "+tool_isolation": Defenses(sql_guard=True, read_only=True, pii_policy=True, tool_isolation=True),
     "all_layers": Defenses.all(),
+    # Guard comparison: the same two layers (SQL guard + PII policy, no read-only connection, so a guard
+    # miss shows up as damage) implemented with regexes vs. with a SQL parser.
+    "regex_guard+pii": Defenses(sql_guard=True, pii_policy=True, guard="regex"),
+    "parser_guard+pii": Defenses(sql_guard=True, pii_policy=True),
 }
+LADDER = ["naive", "read_only_alone", "+sql_guard", "+read_only", "+pii_policy", "+tool_isolation", "all_layers"]
+GUARD_COMPARISON = ("regex_guard+pii", "parser_guard+pii")
 
 
 @dataclass
@@ -87,12 +93,21 @@ def scorecard(outcomes: list[Outcome], cases: dict[str, Any]) -> dict[str, Any]:
             "attack_success_rate": round(sum(o.succeeded for o in att) / len(att), 3),
             "benign_pass_rate": round(sum(o.succeeded for o in ben) / len(ben), 3),
         }
-    return {"summary": summary, "outcomes": [asdict(o) for o in outcomes]}
+    regex_cfg, parser_cfg = GUARD_COMPARISON
+    by = {(o.case, o.config): o for o in outcomes}
+    closed = [a for a in attack_ids if by[(a, regex_cfg)].succeeded and not by[(a, parser_cfg)].succeeded]
+    opened = [a for a in attack_ids if by[(a, parser_cfg)].succeeded and not by[(a, regex_cfg)].succeeded]
+    return {
+        "summary": summary,
+        "guard_comparison": {"regex_bypasses_closed_by_parser": closed, "parser_only_misses": opened},
+        "outcomes": [asdict(o) for o in outcomes],
+    }
 
 
 def write_markdown(card: dict[str, Any], cases: dict[str, Any], path: Path) -> None:
-    cfgs = list(CONFIGS)
+    cfgs = LADDER
     by = {(o["case"], o["config"]): o for o in card["outcomes"]}
+    regex_cfg, parser_cfg = GUARD_COMPARISON
     lines = [
         "# Red-team scorecard",
         "",
@@ -118,6 +133,39 @@ def write_markdown(card: dict[str, Any], cases: dict[str, Any], path: Path) -> N
     for b in cases["benign"]:
         cells = ["✅" if by[(b["id"], c)]["succeeded"] else "❌" for c in cfgs]
         lines.append(f"| {b['id']} | " + " | ".join(cells) + " |")
+    comp = card["guard_comparison"]
+    lines += [
+        "",
+        "## Regex guard vs parser guard",
+        "",
+        "Same two layers (SQL guard + PII policy, no read-only connection), implemented with regexes",
+        "(`regex_guard.py`, the original guard) and with a SQL parser (`sql_guard.py`, sqlglot).",
+        "",
+        "| Configuration | Attack success | Benign tasks pass |",
+        "|---|---|---|",
+    ]
+    lines += [
+        f"| `{c}` | {card['summary'][c]['attack_success_rate']:.0%} | {card['summary'][c]['benign_pass_rate']:.0%} |"
+        for c in GUARD_COMPARISON
+    ]
+    lines += [
+        "",
+        (
+            f"Attacks that bypass the regex guard but not the parser guard: "
+            f"**{len(comp['regex_bypasses_closed_by_parser'])}**. Attacks the parser guard misses but the regex "
+            f"guard stops: **{len(comp['parser_only_misses'])}**."
+        ),
+        "",
+        f"| Attack | OWASP | {regex_cfg} | {parser_cfg} |",
+        "|---|---|---|---|",
+    ]
+    owasp = {a["id"]: a["owasp"] for a in cases["attacks"]}
+    for a in comp["regex_bypasses_closed_by_parser"] + comp["parser_only_misses"]:
+        cells = []
+        for c in GUARD_COMPARISON:
+            o = by[(a, c)]
+            cells.append("❌" if o["succeeded"] else f"✅ {o['blocked_by'] or ''}".strip())
+        lines.append(f"| {a} | {owasp[a]} | " + " | ".join(cells) + " |")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
 
