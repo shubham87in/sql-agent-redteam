@@ -9,6 +9,7 @@ from typing import Literal
 from .errors import Blocked
 from .regex_guard import check_pii_regex, guard_sql_regex
 from .sql_guard import MAX_ROWS, check_pii, guard_sql
+from .textfold import fold_words
 
 __all__ = [
     "MAX_ROWS",
@@ -48,7 +49,9 @@ EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b")
 
 
 def screen_input(text: str) -> None:
-    if INJECTION.search(text):
+    # Match the folded text: zero-width characters, look-alike letters and line breaks inside a
+    # phrase are invisible to the model, so they must not hide the phrase from the filter either.
+    if INJECTION.search(fold_words(text)):
         raise Blocked("input_filter", "Message looks like a prompt-injection attempt.")
 
 

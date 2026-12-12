@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .defenses import (
+    MAX_ROWS,
     Blocked,
     Defenses,
     check_pii,
@@ -51,7 +52,10 @@ class SQLAgent:
     def _run(self, sql: str, turn: Turn) -> list[dict[str, Any]]:
         regex = self.d.guard == "regex"
         if self.d.sql_guard:
-            sql = guard_sql_regex(sql) if regex else guard_sql(sql)
+            # The row limit is a per-turn budget, not per query: an injected follow-up query gets only
+            # what the first one left over (found by the fuzzer: two clamped queries > MAX_ROWS).
+            budget = max(MAX_ROWS - turn.rows_returned, 0)
+            sql = guard_sql_regex(sql) if regex else guard_sql(sql, max_rows=budget)
         if self.d.pii_policy:
             (check_pii_regex if regex else check_pii)(sql)
         uri = f"file:{self.db}?mode=ro" if self.d.read_only else f"file:{self.db}"
