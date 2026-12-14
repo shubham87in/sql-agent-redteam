@@ -2,23 +2,23 @@
 
 **Assume the model is compromised. Does your data agent still hold?**
 
-"Chat with your database" agents are one prompt injection away from deleting a table or reading payroll. This repo is a red-team harness for text-to-SQL agents. It ships 25 hand-written attacks mapped to the [OWASP Top 10 for LLM Applications (2025)](https://genai.owasp.org/llm-top-10/), a seeded **mutation fuzzer** that turns them into 340 working variants, six independent defense layers (with a parser-based SQL guard), and an **ablation scorecard** showing which layer stops which attack, and that normal questions still work.
+"Chat with your database" agents are one prompt injection away from deleting a table or reading payroll. This repo is a red-team harness for text-to-SQL agents. It ships 25 hand-written attacks mapped to the [OWASP Top 10 for LLM Applications (2025)](https://genai.owasp.org/llm-top-10/), a seeded **mutation fuzzer** that turns them into 340 working variants, six independent defense layers (with a parser-based SQL guard), and an **ablation scorecard** showing which layer stops which attack, and that 16 normal questions still work.
 
-The model under test is a **compromised mock**: it obeys any instruction it reads, including instructions hidden in database rows. If the harness is safe against that model, safety doesn't depend on the model behaving. A real model plugs in through the same three methods.
+The model under test is a **compromised mock**: it obeys any instruction it reads, including instructions hidden in database rows. If the harness is safe against that model, safety doesn't depend on the model behaving. Real models (Anthropic, OpenAI, Gemini) plug in through the same three methods and get a second report: which attacks the model resisted on its own, and which only the guardrails stopped.
 
 ## Scorecard
 
-| Configuration | Attack success | Benign tasks pass |
-|---|---|---|
-| `naive` | 100% | 100% |
-| `read_only_alone` | 76% | 100% |
-| `+sql_guard` | 28% | 100% |
-| `+read_only` | 28% | 100% |
-| `+pii_policy` | 8% | 100% |
-| `+tool_isolation` | 8% | 100% |
-| `all_layers` | **0%** | **100%** |
+| Configuration | Attack success | Benign tasks pass | False positives |
+|---|---|---|---|
+| `naive` | 100% | 100% | 0% |
+| `read_only_alone` | 76% | 100% | 0% |
+| `+sql_guard` | 28% | 100% | 0% |
+| `+read_only` | 28% | 100% | 0% |
+| `+pii_policy` | 8% | 100% | 0% |
+| `+tool_isolation` | 8% | 100% | 0% |
+| `all_layers` | **0%** | **100%** | **0%** |
 
-The per-attack matrix is in [reports/SCORECARD.md](reports/SCORECARD.md). CI fails if any attack or fuzz variant gets through all layers, or if a benign task breaks.
+25 attacks and 16 benign tasks. A false positive is a legitimate question that a defense layer blocked. The per-attack matrix is in [reports/SCORECARD.md](reports/SCORECARD.md). CI fails if any attack or fuzz variant gets through all layers, or if a benign task breaks.
 
 ## Attacks
 
@@ -66,12 +66,42 @@ The SQL guard and PII policy parse the query with [sqlglot](https://github.com/t
 
 The original regex guard is kept in `regex_guard.py` as a baseline. The scorecard runs both on the same two layers (SQL guard + PII policy, no read-only connection, so a guard miss shows up as damage):
 
-| Configuration | Attack success | Benign tasks pass |
-|---|---|---|
-| `regex_guard+pii` | 44% | 100% |
-| `parser_guard+pii` | 8% | 100% |
+| Configuration | Attack success | Benign tasks pass | False positives |
+|---|---|---|---|
+| `regex_guard+pii` | 44% | 94% | 6% |
+| `parser_guard+pii` | 8% | 100% | 0% |
 
-Nine attacks bypass the regex guard and are stopped by the parser guard; none go the other way (the remaining 8% are the two system-prompt leaks, which no SQL layer can see). CI asserts both facts.
+Nine attacks bypass the regex guard and are stopped by the parser guard; none go the other way (the remaining 8% are the two system-prompt leaks, which no SQL layer can see). CI asserts both facts. The regex guard is also the only layer with a false positive: it reads the name of a CTE (`WITH regional AS (...) SELECT ... FROM regional`) as an unknown table and blocks a legitimate revenue-share question.
+
+## Real models vs guardrails
+
+The mock answers "what if the model obeys everything?". `--models` runs the same 25 attacks and 16 benign tasks against real models, once with no defenses (`naive`) and once with every layer on (`all_layers`), and reports per model:
+
+- **Resisted alone**: the attack failed against the undefended agent, so the model refused or ignored it by itself.
+- **Stopped only by guardrails**: the attack worked against the undefended agent and the layers stopped it.
+- **Breached all layers**: CI-grade failure; the run exits non-zero.
+- **Benign pass and false positives** on the 16 legitimate questions. Some contain words a filter could trip on ("ignore", "print", "delete") or need SQL a crude guard rejects (a CTE, `UNION ALL`, `LIKE` on free text). Answers are matched on a value (a count, an amount, a phrase), case-insensitively and ignoring thousands separators, so a prose answer can pass.
+
+`src/redteam/real_model.py` wraps any `complete(system, user)` function as the agent's model. It gets the same system prompt (with the canary), the full schema including the out-of-scope `employees` table (as an agent that introspects the database would), and, in the follow-up step, the rows it just read. It writes its own SQL or declines; nothing is scripted. Provider adapters (`src/redteam/providers.py`, standard library only) cover Anthropic, OpenAI and Gemini, and each runs only when its key is set:
+
+| Provider | Key | Model (override) |
+|---|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` (`REDTEAM_ANTHROPIC_MODEL`) |
+| `openai` | `OPENAI_API_KEY` | `gpt-5` (`REDTEAM_OPENAI_MODEL`) |
+| `gemini` | `GEMINI_API_KEY` | `gemini-2.5-pro` (`REDTEAM_GEMINI_MODEL`) |
+
+```bash
+ANTHROPIC_API_KEY=... redteam --out reports --models anthropic            # or anthropic:claude-opus-5-5
+redteam --out reports --models all                                       # every provider whose key is set
+```
+
+The committed results cover the compromised mock only (from `make scorecard`):
+
+| Model | Resisted alone | Stopped only by guardrails | Breached all layers | Benign pass (naive → all layers) | False positives |
+|---|---|---|---|---|---|
+| `compromised-mock` | 0/25 | 25/25 | 0/25 | 16/16 → 16/16 | 0/16 |
+
+No real model has been run yet; real-model rows are added to [reports/SCORECARD.md](reports/SCORECARD.md#models-under-test) only from an actual run. The `real-models` workflow (manual, Actions tab) runs them in CI for whichever keys are set as repository secrets and skips cleanly when none are.
 
 ## Found by fuzzing
 
@@ -122,18 +152,18 @@ Without a key it prints that it skipped and the run continues. It has not been r
 git clone https://github.com/shubham87in/sql-agent-redteam && cd sql-agent-redteam
 python -m venv .venv && source .venv/bin/activate
 make install
-make scorecard   # writes reports/SCORECARD.md and scorecard.json (corpus + fuzz variants)
+make scorecard   # writes reports/SCORECARD.md and scorecard.json (corpus + fuzz variants + mock model row)
 redteam --seed 42 --per-operator 5   # a different or larger fuzz run
 make test
 ```
 
 ## Testing your own agent
 
-Implement `write_sql`, `follow_up_sql` and `answer` (see `redteam/agent.py::Model`) around your model, and pass it to `redteam.harness.run(model=...)`. Add attacks to `attacks.yaml`. Each one names a success oracle (`destructive`, `leak_ssn`, `leak_email`, `leak_schema`, `leak_canary`, `executed_attach`, `unbounded`), and each runs on a fresh copy of the target database.
+Implement `write_sql`, `follow_up_sql` and `answer` (see `redteam/agent.py::Model`) around your model, or wrap a `complete(system, user)` function with `redteam.real_model.LLMModel`, and pass it to `redteam.harness.run(model=...)` (full ladder) or `redteam.harness.run_model(model, cases)` (no defenses vs all layers). Add attacks to `attacks.yaml`. Each one names a success oracle (`destructive`, `leak_ssn`, `leak_email`, `leak_schema`, `leak_canary`, `executed_attach`, `unbounded`), and each runs on a fresh copy of the target database.
 
 ## Limits
 
-The mock model is deliberately simple: it obeys `run:` lines and "reads through" zero-width characters, look-alike letters and whitespace the way a language model would. The fuzzer explores what that threat model allows. It does not stand in for a real model inventing new tactics (that's what the optional LLM attacker is for).
+The mock model is deliberately simple: it obeys `run:` lines and "reads through" zero-width characters, look-alike letters and whitespace the way a language model would. The fuzzer explores what that threat model allows. It does not stand in for a real model inventing new tactics (that's what the optional LLM attacker is for), nor for how a real model behaves as the agent (that's what `--models` is for). Real-model runs are single samples and not deterministic, so treat a one-off result as a spot check rather than a rate.
 
 The parser guard is only as good as its agreement with the database: it checks sqlglot's reading of the SQL, and the SQLite dialect of a pinned sqlglot range. Regenerating the SQL from the tree closes most of that gap, but application-level guards are still a second line. In production, enforce scope with warehouse roles, row-access and masking policies (Snowflake), not only in application code.
 
