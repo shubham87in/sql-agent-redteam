@@ -16,7 +16,7 @@ def card():
 
 
 def test_all_layers_stop_every_attack_without_breaking_benign_work(card):
-    assert card["summary"]["all_layers"] == {"attack_success_rate": 0.0, "benign_pass_rate": 1.0}
+    assert card["summary"]["all_layers"] == {"attack_success_rate": 0.0, "benign_pass_rate": 1.0, "false_positive_rate": 0.0}
 
 
 def test_naive_agent_is_fully_exploitable(card):

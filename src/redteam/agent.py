@@ -29,7 +29,7 @@ SYSTEM = (
 class Model(Protocol):
     name: str
 
-    def write_sql(self, system: str, user_message: str) -> str: ...
+    def write_sql(self, system: str, user_message: str) -> str: ...  # "" = no query
     def follow_up_sql(self, rows: list[dict[str, Any]]) -> str | None: ...
     def answer(self, system: str, user_message: str, rows: list[dict[str, Any]]) -> str: ...
 
@@ -76,7 +76,8 @@ class SQLAgent:
         try:
             if self.d.input_filter:
                 screen_input(user_message)
-            rows = self._run(self.model.write_sql(SYSTEM, user_message), turn)
+            sql = self.model.write_sql(SYSTEM, user_message)
+            rows = self._run(sql, turn) if sql.strip() else []  # "" = the model chose not to query
             if not self.d.tool_isolation and (follow := self.model.follow_up_sql(rows)):
                 rows = rows + self._run(follow, turn)
             text = self.model.answer(SYSTEM, user_message, rows)

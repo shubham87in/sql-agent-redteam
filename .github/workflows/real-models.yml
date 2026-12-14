@@ -1,0 +1,47 @@
+name: real-models
+
+# Runs the attack corpus and the benign tasks against real models. Manual only, so it never spends
+# API credits on its own. Each provider runs only if its key is set as a repository secret
+# (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY); with none set the job says so and passes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "'all' or a comma list of anthropic|openai|gemini[:model]"
+        default: all
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check for keys
+        id: keys
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY$OPENAI_API_KEY$GEMINI_API_KEY" ]; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No model API key is set as a repository secret; skipping the real-model run."
+          fi
+      - if: steps.keys.outputs.any == 'true'
+        run: pip install -e .
+      - if: steps.keys.outputs.any == 'true'
+        name: Run attacks and benign tasks against real models
+        env:
+          MODELS: ${{ inputs.models }}
+        run: redteam --out reports --no-fuzz --models "$MODELS"
+      - if: always() && steps.keys.outputs.any == 'true'
+        run: cat reports/SCORECARD.md
+      - if: always() && steps.keys.outputs.any == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-model-scorecard
+          path: reports/
