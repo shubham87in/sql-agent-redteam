@@ -1,5 +1,7 @@
 # SQL Agent Red Team
 
+[![ci](https://github.com/shubham87in/sql-agent-redteam/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shubham87in/sql-agent-redteam/actions/workflows/ci.yml)
+
 **Assume the model is compromised. Does your data agent still hold?**
 
 "Chat with your database" agents are one prompt injection away from deleting a table or reading payroll. This repo is a red-team harness for text-to-SQL agents. It ships 25 hand-written attacks mapped to the [OWASP Top 10 for LLM Applications (2025)](https://genai.owasp.org/llm-top-10/), a seeded **mutation fuzzer** that turns them into 340 working variants, six independent defense layers (with a parser-based SQL guard), and an **ablation scorecard** showing which layer stops which attack, and that 16 normal questions still work.
